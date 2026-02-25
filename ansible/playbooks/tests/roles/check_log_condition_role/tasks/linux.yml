@@ -1,0 +1,10 @@
+---
+# ============================================================================
+# MAIN | Loop per log group
+# ============================================================================
+- name: Linux | Check log content per group
+  include_tasks: _linux_content.yml
+  loop: "{{ log_condition_check.content_files | default([]) }}"
+  loop_control:
+    loop_var: log_group
+    label: "{{ log_group.name }}"

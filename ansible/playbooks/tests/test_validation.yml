@@ -1,0 +1,296 @@
+---
+###############################################################################
+# PLAY 0 – PREPARE TEST DATA (RUN ONCE)
+###############################################################################
+- name: PREPARE | Create test logs
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    test_dir: "/tmp/ansible_test_logs"
+
+  tasks:
+    - name: Remove test directory if exists (cleanup from previous runs)
+      file:
+        path: "{{ test_dir }}"
+        state: absent
+
+    - name: Create test directory
+      file:
+        path: "{{ test_dir }}"
+        state: directory
+        mode: '0755'
+
+    - copy:
+        dest: "{{ test_dir }}/app.log"
+        content: |
+          ERROR operation failed
+          Failed
+          Failed
+
+    - copy:
+        dest: "{{ test_dir }}/error.log"
+        content: |
+          PANIC system crash
+
+    - copy:
+        dest: "{{ test_dir }}/missing.log"
+        content: |
+          just some random text
+
+    - copy:
+        dest: "{{ test_dir }}/case.log"
+        content: |
+          error occurred
+
+    - copy:
+        dest: "{{ test_dir }}/multi1.log"
+        content: |
+          ERROR
+
+    - copy:
+        dest: "{{ test_dir }}/multi2.log"
+        content: |
+          Failed
+
+    - copy:
+        dest: "{{ test_dir }}/regex.log"
+        content: |
+          Failed
+          Fail
+
+    - copy:
+        dest: "{{ test_dir }}/empty.log"
+        content: ""
+
+    - copy:
+        dest: "{{ test_dir }}/no-perm.log"
+        content: |
+          ERROR
+          Failed
+        mode: '0644'
+
+    - name: Remove permissions from no-perm.log
+      file:
+        path: "{{ test_dir }}/no-perm.log"
+        mode: '0000'
+
+###############################################################################
+# PLAY 1 – LOGIC TESTS
+###############################################################################
+- name: TEST | Logic
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    test_dir: "/tmp/ansible_test_logs"
+    log_condition_check:
+      content_files:
+        - name: logic-happy-path
+          expected_result: pass
+          path: "{{ test_dir }}"
+          files: ["app.log"]
+          must_have_anywhere: ["ERROR"]
+          words_check:
+            - word: Failed
+              count: 2
+          must_not_have: ["PANIC"]
+
+        - name: logic-missing-required
+          expected_result: fail
+          path: "{{ test_dir }}"
+          files: ["missing.log"]
+          must_have_anywhere: ["ERROR"]
+
+        - name: logic-forbidden
+          expected_result: fail
+          path: "{{ test_dir }}"
+          files: ["error.log"]
+          must_not_have: ["PANIC"]
+
+        - name: logic-count-mismatch
+          expected_result: fail
+          path: "{{ test_dir }}"
+          files: ["app.log"]
+          words_check:
+            - word: Failed
+              count: 99
+
+  tasks:
+    - name: Run logic tests
+      include_tasks: test_runner.yml
+      loop: "{{ log_condition_check.content_files }}"
+      loop_control:
+        loop_var: test_case
+        label: "{{ test_case.name }}"
+
+###############################################################################
+# PLAY 2 – CASE-SENSITIVE TESTS
+###############################################################################
+- name: TEST | Case-sensitive
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    test_dir: "/tmp/ansible_test_logs"
+    log_condition_check:
+      content_files:
+        - name: case-sensitive-error
+          expected_result: fail
+          path: "{{ test_dir }}"
+          files: ["case.log"]
+          must_have_anywhere: ["ERROR"]
+
+  tasks:
+    - name: Run case-sensitive tests
+      include_tasks: test_runner.yml
+      loop: "{{ log_condition_check.content_files }}"
+      loop_control:
+        loop_var: test_case
+        label: "{{ test_case.name }}"
+
+###############################################################################
+# PLAY 3 – MULTI-FILE TESTS
+###############################################################################
+- name: TEST | Multi-file
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    test_dir: "/tmp/ansible_test_logs"
+    log_condition_check:
+      content_files:
+        - name: multi-file-aggregate
+          expected_result: pass
+          path: "{{ test_dir }}"
+          files:
+            - "multi1.log"
+            - "multi2.log"
+          must_have_anywhere: ["ERROR"]
+          words_check:
+            - word: Failed
+              count: 1
+
+  tasks:
+    - name: Run multi-file tests
+      include_tasks: test_runner.yml
+      loop: "{{ log_condition_check.content_files }}"
+      loop_control:
+        loop_var: test_case
+        label: "{{ test_case.name }}"
+
+###############################################################################
+# PLAY 4 – REGEX TESTS
+###############################################################################
+- name: TEST | Regex
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    test_dir: "/tmp/ansible_test_logs"
+    log_condition_check:
+      content_files:
+        - name: regex-word
+          expected_result: pass
+          path: "{{ test_dir }}"
+          files: ["regex.log"]
+          words_check:
+            - word: "Fail(ed)?"
+              count: 2
+
+  tasks:
+    - name: Run regex tests
+      include_tasks: test_runner.yml
+      loop: "{{ log_condition_check.content_files }}"
+      loop_control:
+        loop_var: test_case
+        label: "{{ test_case.name }}"
+
+###############################################################################
+# PLAY 5 – EDGE CASE TESTS
+###############################################################################
+- name: TEST | Edge cases
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    test_dir: "/tmp/ansible_test_logs"
+    log_condition_check:
+      content_files:
+        - name: empty-file
+          expected_result: fail
+          path: "{{ test_dir }}"
+          files: ["empty.log"]
+          must_have_anywhere: ["ERROR"]
+
+        - name: unreadable-file
+          expected_result: fail
+          path: "{{ test_dir }}"
+          files: ["no-perm.log"]
+          must_have_anywhere: ["ERROR"]
+
+        - name: no-matching-file
+          expected_result: fail
+          path: "{{ test_dir }}"
+          files: ["not-exist.log"]
+          must_have_anywhere: ["ERROR"]
+
+  tasks:
+    - name: Run edge-case tests
+      include_tasks: test_runner.yml
+      loop: "{{ log_condition_check.content_files }}"
+      loop_control:
+        loop_var: test_case
+        label: "{{ test_case.name }}"
+
+###############################################################################
+# PLAY 6 – FAILURE PATH / SCHEMA TEST
+###############################################################################
+- name: TEST | Failure path (schema)
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    log_condition_check:
+      content_files:
+        - name: invalid-schema
+          expected_result: fail
+          files: ["app.log"]   # path missing
+
+  tasks:
+    - name: Run schema tests
+      include_tasks: test_runner.yml
+      loop: "{{ log_condition_check.content_files }}"
+      loop_control:
+        loop_var: test_case
+        label: "{{ test_case.name }}"
+
+###############################################################################
+# PLAY 7 – CLEANUP
+###############################################################################
+- name: CLEANUP | Remove test data
+  hosts: localhost
+  connection: local
+  gather_facts: true
+
+  vars:
+    test_dir: "/tmp/ansible_test_logs"
+
+  tasks:
+    - name: Restore permissions before cleanup
+      file:
+        path: "{{ test_dir }}/no-perm.log"
+        mode: '0644'
+      ignore_errors: true
+
+    - name: Remove test directory
+      file:
+        path: "{{ test_dir }}"
+        state: absent

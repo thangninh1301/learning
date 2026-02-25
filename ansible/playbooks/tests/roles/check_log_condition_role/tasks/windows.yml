@@ -1,0 +1,4 @@
+---
+- name: "Windows | Placeholder"
+  debug:
+    msg: "Windows log check not implemented yet"

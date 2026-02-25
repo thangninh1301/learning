@@ -1,0 +1,130 @@
+---
+# ============================================================================
+# Linux | Log content check (ONE GROUP, FLAT INPUT)
+# ============================================================================
+
+# ---------------- RESOLVE FILE LIST ----------------
+- name: Init resolved file list
+  set_fact:
+    resolved_files: []
+
+- name: Find files (file / glob / regex)
+  find:
+    paths: "{{ log_group.path }}"
+    patterns: "{{ item }}"
+    use_regex: "{{ item is search('[\\[\\]().+?|\\\\]') }}"
+  loop: "{{ log_group.files }}"
+  register: find_results
+
+- name: Flatten resolved files
+  set_fact:
+    resolved_files: >-
+      {{
+        find_results.results
+        | map(attribute='files')
+        | flatten
+        | unique(attribute='path')
+        | list
+      }}
+
+- name: Fail if no log files found
+  fail:
+    msg: "No log files matched: {{ log_group.files }}"
+  when: resolved_files | length == 0
+
+# ---------------- INIT ACCUMULATORS ----------------
+- name: Init accumulators
+  set_fact:
+    found_words: []
+    forbidden_hits: []
+    word_counter: {}
+
+# ---------------- SLURP FILES ----------------
+- name: Read log files
+  slurp:
+    src: "{{ item.path }}"
+  loop: "{{ resolved_files }}"
+  register: slurped_logs
+  failed_when: false
+
+# ---------------- PROCESS PER FILE ----------------
+- name: Process log content per file (CASE-SENSITIVE)
+  vars:
+    file_text: "{{ file_item.content | default('') | b64decode }}"
+    file_path: "{{ file_item.item.path }}"
+  loop: "{{ slurped_logs.results }}"
+  loop_control:
+    loop_var: file_item
+  when: file_item.content is defined
+  include_tasks: _linux_content_one.yml
+
+# ---------------- NORMALIZE ----------------
+- name: Deduplicate found words
+  set_fact:
+    found_words: "{{ found_words | unique }}"
+
+# ---------------- EVALUATE RESULTS ----------------
+- name: Init failure list
+  set_fact:
+    log_failures: []
+
+# ---- must_have_anywhere ----
+- name: Evaluate must-have-anywhere
+  set_fact:
+    log_failures: >-
+      {{
+        log_failures +
+        [{
+          "condition": "must_have_anywhere",
+          "missing_word": item
+        }]
+      }}
+  loop: "{{ log_group.must_have_anywhere | default([]) }}"
+  when: item not in found_words
+
+# ---- word_count ----
+- name: Evaluate word count
+  set_fact:
+    log_failures: >-
+      {{
+        log_failures +
+        [{
+          "condition": "word_count",
+          "word": item.word,
+          "expected": item.count,
+          "actual": word_counter[item.word] | default(0)
+        }]
+      }}
+  loop: "{{ log_group.words_check | default([]) }}"
+  when: (word_counter[item.word] | default(0)) != item.count | int
+
+# ---- must_not_have ----
+- name: Evaluate forbidden words
+  set_fact:
+    log_failures: >-
+      {{
+        log_failures +
+        [{
+          "condition": "must_not_have",
+          "hits": forbidden_hits
+        }]
+      }}
+  when: forbidden_hits | length > 0
+
+# ---------------- FINAL RESULT ----------------
+- name: Log content validation FAILED
+  fail:
+    msg:
+      result: FAIL
+      group: "{{ log_group.name }}"
+      checked_files: "{{ resolved_files | map(attribute='path') | list }}"
+      failures: "{{ log_failures }}"
+  when: log_failures | length > 0
+
+- name: Log content validation OK
+  debug:
+    msg:
+      result: OK
+      group: "{{ log_group.name }}"
+      checked_files: "{{ resolved_files | map(attribute='path') | list }}"
+      counters: "{{ word_counter }}"

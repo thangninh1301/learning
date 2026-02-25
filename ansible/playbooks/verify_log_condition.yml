@@ -1,0 +1,23 @@
+#ansible-playbook -i hosts verify_log_condition.yml
+hosts: localhost
+gather_fact: false
+vars:
+  - log_condition_check:
+    content_files:
+      - name: app-log-check
+        path: /var/log/myapp
+        files:
+          - file1.txt
+          - "*.log"
+          - "app-.*\\.out"
+        must_have_anywhere:
+          - error
+          - timeout
+        words_check:
+          - word: failed
+            count: 2
+        must_not_have:
+          - panic
+          - segfault
+roles:
+ - check_log_condition_role

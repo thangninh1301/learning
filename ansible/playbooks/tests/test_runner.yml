@@ -1,0 +1,29 @@
+---
+- name: Execute test case
+  vars:
+    actual_result: pass
+
+  block:
+    - name: Run log condition role
+      include_role:
+        name: check_log_condition_role
+      vars:
+        log_condition_check:
+          content_files:
+            - "{{ test_case }}"
+
+  rescue:
+    - name: Mark test as failed
+      set_fact:
+        actual_result: fail
+
+  always:
+    - name: Assert test result
+      assert:
+        that:
+          - actual_result == test_case.expected_result
+        success_msg: "✅ {{ test_case.name }} behaved as expected"
+        fail_msg: >
+          ❌ {{ test_case.name }}
+          expected={{ test_case.expected_result }},
+          got={{ actual_result }}

@@ -1,0 +1,52 @@
+# ---- must_have_anywhere ----
+- name: Collect must-have words
+  set_fact:
+    found_words: >-
+      {{
+        found_words
+        + (
+          log_group.must_have_anywhere | default([])
+          | select('search', file_text)
+          | list
+        )
+      }}
+
+# ---- must_not_have ----
+- name: Collect forbidden words
+  set_fact:
+    forbidden_hits: >-
+      {{
+        forbidden_hits
+        + (
+          log_group.must_not_have | default([])
+          | select('search', file_text)
+          | map(
+              'regex_replace',
+              '^(.*)$',
+              '{"word":"\\1","file":"' ~ file_path ~ '"}'
+            )
+          | map('from_yaml')
+          | list
+        )
+      }}
+
+# ---- word_count (AGGREGATE ACROSS FILES) ----
+- name: Accumulate word count
+  set_fact:
+    word_counter: >-
+      {{
+        word_counter | combine(
+          {
+            word_item.word:
+              (word_counter[word_item.word] | default(0))
+              + (
+                  file_text
+                  | regex_findall(word_item.word | regex_escape)
+                  | length
+                )
+          }
+        )
+      }}
+  loop: "{{ log_group.words_check | default([]) }}"
+  loop_control:
+    loop_var: word_item
